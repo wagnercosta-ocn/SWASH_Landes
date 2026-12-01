@@ -6,36 +6,49 @@ import pandas as pd
 from scipy.io import loadmat
 
 '''
-This code gets SWASH results per transect and saves:
-1. Water level and bottom profile in CSV files.
-2. Wave runup (x and z) in separate CSV files.
+This code processes SWASH results per transect and saves:
+
+1. Individual profile CSV files containing:
+   - position
+   - bottom elevation
+   - water level (assimilation)
+   - water level (no assimilation)
+   - setup (assimilation)
+   - setup (no assimilation)
+
+2. One aggregated CSV containing runup results for all
+   transects and dates.
 
 Runup criterion:
 |Watlev - bottom elevation| < 0.01 m
 
-The first point satisfying the criterion along the profile
-is considered the wave runup location.
+The first point satisfying this condition along the
+profile is considered the wave runup location.
 '''
 
 # ============================================================
 # DIRECTORIES
 # ============================================================
 
+# Text file containing the list of case folders
 txt_file = (
     '/scratch/work/langercostaw/swash_landes/'
     'swash_cases/swash_runs/case_list.txt'
 )
 
+# Simulation WITH assimilation
 root_dir_assim = (
     '/scratch/work/langercostaw/swash_landes/'
     'swash_cases/swash_runs'
 )
 
+# Simulation WITHOUT assimilation
 root_dir_noassim = (
     '/scratch/work/langercostaw/swash_landes/'
     'swash_cases/swash_runs_noassi'
 )
 
+# Output directory
 results_dir = os.path.join(
     '/scratch/work/langercostaw/swash_landes/swash_cases',
     'results_per_transect'
@@ -43,20 +56,31 @@ results_dir = os.path.join(
 
 os.makedirs(results_dir, exist_ok=True)
 
-# Separate directory for runup results
-runup_dir = os.path.join(results_dir, 'runup')
-
-os.makedirs(runup_dir, exist_ok=True)
-
 # ============================================================
 # SETTINGS
 # ============================================================
 
 mat_pattern = '*.mat'
-RUNUP_TOLERANCE = 0.01  # 1 cm
+
+# Runup tolerance (1 cm)
+RUNUP_TOLERANCE = 0.01
+
 
 # ============================================================
-# FUNCTION TO CALCULATE RUNUP
+# FUNCTION: FIND MATLAB VARIABLE
+# ============================================================
+
+def find_variable(data, name):
+
+    for key in data.keys():
+        if name in key:
+            return key
+
+    return None
+
+
+# ============================================================
+# FUNCTION: CALCULATE WAVE RUNUP
 # ============================================================
 
 def calculate_runup(xp, botlev, watlev, tolerance=0.01):
@@ -92,14 +116,15 @@ def calculate_runup(xp, botlev, watlev, tolerance=0.01):
     botlev = np.asarray(botlev).flatten()
     watlev = np.asarray(watlev).flatten()
 
-    # Check that arrays have the same size
     if not (len(xp) == len(botlev) == len(watlev)):
-        raise ValueError("xp, botlev and watlev must have the same length")
+        raise ValueError(
+            "xp, botlev and watlev must have the same length"
+        )
 
-    # Difference between water level and bottom
+    # Difference between water level and bottom elevation
     dz = np.abs(watlev - botlev)
 
-    # Valid points
+    # Identify valid points satisfying the runup criterion
     valid = (
         np.isfinite(xp) &
         np.isfinite(botlev) &
@@ -109,6 +134,7 @@ def calculate_runup(xp, botlev, watlev, tolerance=0.01):
 
     indices = np.where(valid)[0]
 
+    # No valid runup point found
     if len(indices) == 0:
         return np.nan, np.nan
 
@@ -126,6 +152,7 @@ def calculate_runup(xp, botlev, watlev, tolerance=0.01):
 # ============================================================
 
 with open(txt_file, 'r') as f:
+
     relative_folders = [
         line.strip()
         for line in f
@@ -134,13 +161,31 @@ with open(txt_file, 'r') as f:
 
 
 # ============================================================
+# INITIALIZE RUNUP RESULTS LIST
+# ============================================================
+
+all_runup_results = []
+
+
+# ============================================================
 # MAIN LOOP
 # ============================================================
 
 for rel_folder in relative_folders:
 
-    folder_assim = os.path.join(root_dir_assim, rel_folder)
-    folder_noassim = os.path.join(root_dir_noassim, rel_folder)
+    # --------------------------------------------------------
+    # BUILD PATHS
+    # --------------------------------------------------------
+
+    folder_assim = os.path.join(
+        root_dir_assim,
+        rel_folder
+    )
+
+    folder_noassim = os.path.join(
+        root_dir_noassim,
+        rel_folder
+    )
 
     print(f'\nProcessing case: {rel_folder}')
 
@@ -149,11 +194,15 @@ for rel_folder in relative_folders:
     # --------------------------------------------------------
 
     mat_files_assim = sorted(
-        glob.glob(os.path.join(folder_assim, mat_pattern))
+        glob.glob(
+            os.path.join(folder_assim, mat_pattern)
+        )
     )
 
     mat_files_noassim = sorted(
-        glob.glob(os.path.join(folder_noassim, mat_pattern))
+        glob.glob(
+            os.path.join(folder_noassim, mat_pattern)
+        )
     )
 
     if len(mat_files_assim) == 0:
@@ -177,27 +226,32 @@ for rel_folder in relative_folders:
         data_noassim = loadmat(mat_file_noassim)
 
         # ====================================================
-        # FIND VARIABLES
+        # FIND REQUIRED VARIABLES
         # ====================================================
 
-        def find_variable(data, name):
+        watlev_key_assim = find_variable(
+            data_assim, 'Watlev'
+        )
 
-            for key in data.keys():
-                if name in key:
-                    return key
+        watlev_key_noassim = find_variable(
+            data_noassim, 'Watlev'
+        )
 
-            return None
+        setup_key_assim = find_variable(
+            data_assim, 'Setup'
+        )
 
-        watlev_key_assim = find_variable(data_assim, 'Watlev')
-        watlev_key_noassim = find_variable(data_noassim, 'Watlev')
-
-        setup_key_assim = find_variable(data_assim, 'Setup')
-        setup_key_noassim = find_variable(data_noassim, 'Setup')
+        setup_key_noassim = find_variable(
+            data_noassim, 'Setup'
+        )
 
         if any(v is None for v in [
-            watlev_key_assim, watlev_key_noassim,
-            setup_key_assim, setup_key_noassim
+            watlev_key_assim,
+            watlev_key_noassim,
+            setup_key_assim,
+            setup_key_noassim
         ]):
+
             print('  Required variable not found.')
             continue
 
@@ -205,11 +259,17 @@ for rel_folder in relative_folders:
         # READ VARIABLES
         # ====================================================
 
-        xp = np.asarray(data_assim['Xp']).squeeze()
+        # Transect position
+        xp = np.asarray(
+            data_assim['Xp']
+        ).squeeze()
 
         # Bottom elevation (positive upward)
-        botlev = -np.asarray(data_assim['Botlev']).squeeze()
+        botlev = -np.asarray(
+            data_assim['Botlev']
+        ).squeeze()
 
+        # Water levels
         watlev_assim = np.asarray(
             data_assim[watlev_key_assim]
         ).squeeze()
@@ -218,6 +278,7 @@ for rel_folder in relative_folders:
             data_noassim[watlev_key_noassim]
         ).squeeze()
 
+        # Wave setup
         setup_assim = np.asarray(
             data_assim[setup_key_assim]
         ).squeeze()
@@ -227,20 +288,44 @@ for rel_folder in relative_folders:
         ).squeeze()
 
         # ====================================================
-        # PROFILE DATAFRAME
+        # CHECK ARRAY DIMENSIONS
         # ====================================================
 
-        df = pd.DataFrame({
-            'position': xp,
-            'depth': botlev,
+        arrays = {
+            'xp': xp,
+            'botlev': botlev,
             'watlev_assim': watlev_assim,
             'watlev_noassim': watlev_noassim,
             'setup_assim': setup_assim,
             'setup_noassim': setup_noassim
+        }
+
+        for name, arr in arrays.items():
+
+            if arr.ndim != 1:
+                raise ValueError(
+                    f'{name} is not a 1D array: shape={arr.shape}'
+                )
+
+        # ====================================================
+        # CREATE PROFILE DATAFRAME
+        # ====================================================
+
+        df = pd.DataFrame({
+
+            'position': xp,
+            'depth': botlev,
+
+            'watlev_assim': watlev_assim,
+            'watlev_noassim': watlev_noassim,
+
+            'setup_assim': setup_assim,
+            'setup_noassim': setup_noassim
+
         })
 
         # ====================================================
-        # OUTPUT NAMES
+        # IDENTIFY DATE AND TRANSECT
         # ====================================================
 
         folder_parts = rel_folder.split(os.sep)
@@ -259,12 +344,15 @@ for rel_folder in relative_folders:
             output_name
         )
 
-        df.to_csv(output_path, index=False)
+        df.to_csv(
+            output_path,
+            index=False
+        )
 
         print(f'  Profile saved: {output_path}')
 
         # ====================================================
-        # CALCULATE WAVE RUNUP
+        # CALCULATE RUNUP
         # ====================================================
 
         # Assimilation
@@ -284,40 +372,30 @@ for rel_folder in relative_folders:
         )
 
         # ====================================================
-        # RUNUP DATAFRAME
+        # CALCULATE RUNUP DIFFERENCE
         # ====================================================
 
-        df_runup = pd.DataFrame({
-
-            'simulation': [
-                'assimilation',
-                'no_assimilation'
-            ],
-
-            'x_runup': [
-                x_runup_assim,
-                x_runup_noassim
-            ],
-
-            'z_runup': [
-                z_runup_assim,
-                z_runup_noassim
-            ]
-
-        })
-
-        # ====================================================
-        # SAVE RUNUP DATA IN A SEPARATE CSV
-        # ====================================================
-
-        runup_output_path = os.path.join(
-            runup_dir,
-            output_name.replace('.csv', '_runup.csv')
+        difference = (
+            z_runup_assim - z_runup_noassim
         )
 
-        df_runup.to_csv(runup_output_path, index=False)
+        # ====================================================
+        # COLLECT RESULTS
+        # ====================================================
 
-        print(f'  Runup saved: {runup_output_path}')
+        all_runup_results.append({
+
+            'date': case_date,
+
+            'transect_id': transect_id,
+
+            'runup_noassim': z_runup_noassim,
+
+            'runup_assim': z_runup_assim,
+
+            'difference': difference
+
+        })
 
         # ====================================================
         # PRINT RESULTS
@@ -335,6 +413,55 @@ for rel_folder in relative_folders:
             f'z = {z_runup_noassim:.3f}'
         )
 
+        print(
+            f'  Runup difference = {difference:.3f} m'
+        )
+
     except Exception as e:
 
-        print(f'  Error: {e}')
+        print(f'  Error processing {rel_folder}: {e}')
+
+
+# ============================================================
+# SAVE ALL RUNUP RESULTS IN ONE CSV
+# ============================================================
+
+df_all_runup = pd.DataFrame(
+    all_runup_results,
+    columns=[
+        'date',
+        'transect_id',
+        'runup_noassim',
+        'runup_assim',
+        'difference'
+    ]
+)
+
+# Sort by date and transect
+if not df_all_runup.empty:
+
+    df_all_runup = df_all_runup.sort_values(
+        by=['date', 'transect_id']
+    )
+
+# Output CSV
+output_runup_csv = os.path.join(
+    results_dir,
+    'all_transects_runup.csv'
+)
+
+df_all_runup.to_csv(
+    output_runup_csv,
+    index=False
+)
+
+print('\n========================================')
+print('PROCESSING COMPLETED')
+print('========================================')
+
+print(f'Total runup records: {len(df_all_runup)}')
+
+print(f'Runup CSV saved to: {output_runup_csv}')
+
+print('\nRunup results:')
+print(df_all_runup)
